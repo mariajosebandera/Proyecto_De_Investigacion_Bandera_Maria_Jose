@@ -36,6 +36,12 @@ Para este avance solo se usaron los registros del Atlántico y se eliminaron los
 - `year` y `month`: cuándo se hizo el registro
 - `decimalLatitude` y `decimalLongitude`: coordenadas geográficas
 
+### Análisis estadístico
+
+Antes de aplicar pruebas de hipótesis se evaluaron los supuestos de normalidad (Shapiro-Wilk) y de homogeneidad de varianza (prueba F, Bartlett) sobre `individualCount`, tanto en su escala original como tras transformaciones logarítmica (`log1p`), de raíz cuadrada y Box-Cox. Ninguna transformación logró normalizar la variable de forma satisfactoria, un resultado esperable dado que se trata de un conteo con una alta proporción de valores bajos (44% de los registros con 3 individuos o menos) y una cola larga de valores extremos (máximo 761 individuos).
+
+Por esta razón se optó por pruebas no paramétricas: la prueba de Wilcoxon (Mann-Whitney) para comparar dos grupos (`temporada`) y la prueba de Kruskal-Wallis para comparar más de dos grupos (`order`), con comparaciones pareadas de Wilcoxon y corrección de Bonferroni cuando la prueba global resultó significativa. Adicionalmente se ajustaron modelos de regresión lineal (`lm`) de `individualCount` en función de `temporada` y `order`, comparados mediante el criterio de información de Akaike (AIC); estos modelos se presentan como un análisis exploratorio complementario, dejando explícito que sus supuestos de normalidad y homocedasticidad de los residuos no se cumplen plenamente.
+
 ```{r}
 #| message: false
 #| warning: false
@@ -258,19 +264,135 @@ ggplot(resumen_temporada, aes(x = temporada, y = n_especies, fill = temporada)) 
   theme_minimal()
 ```
 
-La temporada seca (febrero–marzo) concentra más registros (301) y mayor riqueza de especies (75) que la lluviosa (julio: 168 registros, 64 especies). Sin embargo, el promedio de individuos por registro es más alto en la temporada lluviosa (16,5 vs 28,8 en seca), lo que sugiere que aunque se detectaron menos especies en julio, las poblaciones presentes eran numéricamente más abundantes. Esta diferencia puede tener dos explicaciones no excluyentes: primero, un efecto biológico real —en la temporada seca los humedales se reducen y concentran a las aves en menos puntos, facilitando la detección; segundo, un efecto de muestreo, ya que julio tiene un solo mes de censo frente a dos meses en la temporada seca. Para el informe final se analizará si la diferencia en esfuerzo de muestreo explica el patrón o si existe una señal biológica independiente.
+La temporada seca (febrero–marzo) concentra más registros (301) y mayor riqueza de especies (75) que la lluviosa (julio: 168 registros, 64 especies), y también presenta un promedio más alto de individuos por registro (28,8 en seca frente a 16,5 en lluviosa). En la sección 3.6 se evalúa mediante una prueba estadística si esta diferencia es significativa.
+
+### 3.5 Verificación de supuestos estadísticos
+
+```{r}
+#| label: supuestos-normalidad
+#| message: false
+#| warning: false
+
+shapiro_seca       <- shapiro.test(atlantico$individualCount[atlantico$temporada == "Seca"])
+shapiro_lluviosa   <- shapiro.test(atlantico$individualCount[atlantico$temporada == "Lluviosa"])
+var_test_temporada <- var.test(individualCount ~ temporada, data = atlantico)
+
+shapiro_seca
+shapiro_lluviosa
+var_test_temporada
+```
+
+La variable `individualCount` no cumple el supuesto de normalidad en ninguna de las dos temporadas (Shapiro-Wilk, p < 0,001 en ambos casos) ni el de homogeneidad de varianza entre temporadas (prueba F, p < 0,001). Como se explicó en Métodos, ninguna de las transformaciones evaluadas corrigió este problema, por lo que las comparaciones siguientes usan pruebas no paramétricas sobre la variable en su escala original.
+
+### 3.6 Comparación entre temporadas (prueba de Wilcoxon)
+
+```{r}
+#| label: wilcoxon-temporada
+#| message: false
+#| warning: false
+
+wilcox_temporada <- wilcox.test(individualCount ~ temporada, data = atlantico)
+wilcox_temporada
+```
+
+La prueba de Wilcoxon no encontró diferencias significativas en el número de individuos por registro entre la temporada seca y la lluviosa (W = 23.557; p = 0,217). Esto contrasta con la diferencia observada en los promedios simples de la sección 3.4.
+
+### 3.7 Comparación entre órdenes taxonómicos (Kruskal-Wallis)
+
+```{r}
+#| label: preparar-ordenes-kw
+#| message: false
+#| warning: false
+
+ordenes_validos <- atlantico |>
+  count(order) |>
+  filter(n >= 10) |>
+  pull(order)
+
+atlantico_kw <- atlantico |>
+  filter(order %in% ordenes_validos)
+```
+
+Se excluyen del análisis los órdenes Podicipediformes (n=5) y Cuculiformes (n=3) por tener muy pocos registros para una comparación robusta.
+
+```{r}
+#| label: kruskal-orden
+
+kruskal_orden <- kruskal.test(individualCount ~ order, data = atlantico_kw)
+kruskal_orden
+```
+
+```{r}
+#| label: posthoc-orden
+#| message: false
+#| warning: false
+
+pairwise.wilcox.test(
+  atlantico_kw$individualCount,
+  atlantico_kw$order,
+  p.adjust.method = "bonferroni"
+)
+```
+
+```{r}
+#| label: fig-boxplot-orden
+#| fig-cap: "Figura 5. Distribución de individuos por registro según orden taxonómico (órdenes con n ≥ 10). Atlántico, CNAA 2002–2018."
+
+ggplot(atlantico_kw, aes(x = reorder(order, individualCount, FUN = median), y = individualCount)) +
+  geom_boxplot(fill = "steelblue", alpha = 0.7) +
+  coord_flip() +
+  labs(
+    title    = "Individuos por registro según orden taxonómico",
+    subtitle = "Atlántico, CNAA 2002–2018",
+    x        = "Orden taxonómico",
+    y        = "Individuos por registro"
+  ) +
+  theme_minimal()
+```
+
+La prueba de Kruskal-Wallis muestra diferencias significativas en el número de individuos por registro entre órdenes taxonómicos (χ² = 39,74; gl = 7; p < 0,001). Las comparaciones pareadas con corrección de Bonferroni indican que Accipitriformes tiene consistentemente menos individuos por registro que Pelecaniformes, Charadriiformes, Suliformes, Gruiformes, Anseriformes y Passeriformes (p < 0,05 en todos los casos), y que Coraciiformes también presenta menos individuos que Pelecaniformes, Charadriiformes y Gruiformes.
+
+### 3.8 Modelos de regresión y comparación con AIC
+
+```{r}
+#| label: modelos-regresion
+
+modelo_temporada <- lm(individualCount ~ temporada, data = atlantico_kw)
+modelo_orden     <- lm(individualCount ~ order, data = atlantico_kw)
+modelo_completo  <- lm(individualCount ~ temporada + order, data = atlantico_kw)
+
+summary(modelo_completo)
+```
+
+```{r}
+#| label: comparacion-aic
+
+AIC(modelo_temporada, modelo_orden, modelo_completo)
+```
+
+```{r}
+#| label: fig-diagnostico-modelo
+#| fig-cap: "Figura 6. Diagnóstico de residuos del modelo de regresión completo (ajustados vs. residuos y Q-Q normal)."
+
+par(mfrow = c(1, 2))
+plot(modelo_completo, which = c(1, 2))
+```
+
+El modelo con `order` y `temporada` (modelo completo) tiene el AIC más bajo (5.354,3), muy cercano al del modelo con solo `order` (5.354,8) y claramente mejor que el modelo con solo `temporada` (5.358,2), lo que indica que `order` aporta la mayor parte de la capacidad explicativa y que `temporada` no mejora sustancialmente el ajuste (diferencia de AIC menor a 2 unidades). En el modelo completo, únicamente Pelecaniformes (β = 33,7; p = 0,042) y Suliformes (β = 61,0; p = 0,006) muestran un número de individuos por registro significativamente mayor que la categoría de referencia (Accipitriformes); el coeficiente de `temporada` no es significativo (p = 0,118), consistente con el resultado de la prueba de Wilcoxon. El diagnóstico de residuos confirma la falta de normalidad y de homocedasticidad (Shapiro-Wilk sobre residuos, p < 0,001; Bartlett, p < 0,001), por lo que estos resultados de regresión se toman como un análisis exploratorio complementario, y las conclusiones principales se apoyan en las pruebas no paramétricas de las secciones 3.6 y 3.7.
 
 ## 4. Discusión
 
-Con los datos explorados se puede ver que el Atlántico alberga una diversidad considerable de aves acuáticas —82 especies en 10 órdenes—, con Charadriiformes como el orden más rico en especies. Sin embargo, el número de registros varía mucho entre años, lo que dificulta distinguir cambios reales en las poblaciones de fluctuaciones debidas al esfuerzo de muestreo voluntario.
+Con los datos explorados se puede ver que el Atlántico alberga una diversidad considerable de aves acuáticas —82 especies en 10 órdenes—, con Charadriiformes como el orden más rico en especies. La prueba de Kruskal-Wallis confirma que esta heterogeneidad taxonómica también se refleja en el número de individuos por registro (χ² = 39,74; p < 0,001): órdenes coloniales como Pelecaniformes y Suliformes (garzas, pelícanos, cormoranes) presentan registros con significativamente más individuos que órdenes como Accipitriformes o Coraciiformes, que suelen observarse en solitario o en parejas. Esto es consistente con la biología de cada grupo y refuerza que la diferencia encontrada en la sección 3.7 no es un artefacto estadístico sino un patrón ecológico esperable.
 
-El análisis por temporada revela que la época seca (febrero–marzo) concentra más registros y más especies que la lluviosa (julio), pero el promedio de individuos por registro es mayor en julio. Esto podría indicar que en la temporada seca las aves se agrupan en humedales residuales más fáciles de censar, mientras que en la lluviosa se dispersan en un área mayor. No obstante, el desequilibrio en meses muestreados entre temporadas limita esta comparación y debe considerarse al interpretar los resultados.
+A diferencia de lo que sugería la comparación simple de promedios, la prueba de Wilcoxon no encontró una diferencia significativa en el número de individuos por registro entre la temporada seca y la lluviosa (p = 0,217). Esto indica que la brecha observada en los promedios (28,8 vs. 16,5 individuos) probablemente refleja la alta variabilidad y los valores extremos de la variable —y posiblemente el desbalance en el esfuerzo de muestreo entre temporadas (dos meses en la seca frente a uno en la lluviosa)— más que una diferencia biológica real entre estaciones. Este resultado responde directamente a la pregunta que se dejó abierta en el avance exploratorio: con la evidencia estadística disponible, no se puede afirmar que exista una señal biológica independiente del efecto de muestreo.
 
-Una limitación adicional es que varios registros del dataset nacional carecen de coordenadas geográficas completas, lo que impide análisis espaciales más detallados. Para el informe final se documentará con precisión cuántos registros fueron descartados en cada paso del filtrado y se explorará al menos una técnica de modelado estadístico para evaluar las tendencias temporales observadas.
+Los modelos de regresión lineal confirman este patrón: `order` mejora el ajuste del modelo (AIC = 5.354,8) de forma casi idéntica al modelo completo con `order` y `temporada` (AIC = 5.354,3), mientras que `temporada` sola es la peor especificación (AIC = 5.358,2) y su coeficiente no es significativo (p = 0,118) en ningún modelo. Sin embargo, los residuos de estos modelos no cumplen los supuestos de normalidad ni de homocedasticidad (p < 0,001 en ambos casos), un resultado esperado dado que `individualCount` es un conteo con una fuerte asimetría que ni la transformación logarítmica ni Box-Cox lograron corregir del todo. Por esto, los resultados de la regresión se toman como un análisis exploratorio complementario, y la conclusión principal sobre las diferencias entre órdenes se apoya en la prueba no paramétrica de Kruskal-Wallis, más robusta ante el incumplimiento de estos supuestos.
+
+Una limitación adicional es que varios registros del dataset nacional carecen de coordenadas geográficas completas, lo que impide análisis espaciales más detallados, y que el número de registros varía mucho entre años, lo que dificulta distinguir cambios reales en las poblaciones de fluctuaciones debidas al esfuerzo de muestreo voluntario. Para futuros análisis sería recomendable usar un modelo lineal generalizado (GLM) con distribución de Poisson o binomial negativa, diseñado específicamente para variables de conteo, en lugar de la regresión lineal clásica usada aquí.
 
 ## 5. Conclusión
 
-El análisis exploratorio muestra que el Atlántico tiene una diversidad importante de aves acuáticas según el CNAA, con Charadriiformes como el orden más diverso (34 especies) y las ciénagas del departamento como los sitios de mayor riqueza. La comparación entre temporadas sugiere diferencias en la composición y abundancia de las comunidades de aves a lo largo del año, aunque el esfuerzo de muestreo desigual entre meses debe considerarse al interpretar estos patrones. En el informe final se aplicarán técnicas estadísticas formales para evaluar estas tendencias con mayor rigor.
+El análisis muestra que el Atlántico tiene una diversidad importante de aves acuáticas según el CNAA, con Charadriiformes como el orden más diverso (34 especies) y las ciénagas del departamento como los sitios de mayor riqueza. Las pruebas estadísticas confirman que el número de individuos por registro varía significativamente entre órdenes taxonómicos (Kruskal-Wallis, p < 0,001) —con Pelecaniformes y Suliformes mostrando los registros más numerosos—, pero no encuentran evidencia de una diferencia real entre la temporada seca y la lluviosa (Wilcoxon, p = 0,217), a diferencia de lo que sugería la comparación inicial de promedios. Estos resultados destacan la importancia de contrastar los patrones descriptivos con pruebas formales antes de sacar conclusiones biológicas, y sugieren que futuros análisis deberían aplicar modelos de conteo (GLM Poisson o binomial negativa) para tratar con mayor rigor la naturaleza de estos datos.
 
 ## 6. Referencias
 
