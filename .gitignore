@@ -1,0 +1,7 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+
+# Guías, notas y cualquier markdown que no sea parte de la entrega
+*.md
