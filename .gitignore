@@ -5,3 +5,7 @@
 
 # Guías, notas y cualquier markdown que no sea parte de la entrega
 *.md
+
+# Material de preparación personal (guía de estudio, discurso de sustentación)
+explicacion_proyecto.docx
+discurso_sustentacion.docx
