@@ -38,9 +38,9 @@ Para este avance solo se usaron los registros del Atlántico y se eliminaron los
 
 ### Análisis estadístico
 
-Antes de aplicar pruebas de hipótesis se evaluaron los supuestos de normalidad (Shapiro-Wilk) y de homogeneidad de varianza (prueba F, Bartlett) sobre `individualCount`, tanto en su escala original como tras transformaciones logarítmica (`log1p`), de raíz cuadrada y Box-Cox. Ninguna transformación logró normalizar la variable de forma satisfactoria, un resultado esperable dado que se trata de un conteo con una alta proporción de valores bajos (44% de los registros con 3 individuos o menos) y una cola larga de valores extremos (máximo 761 individuos).
+Como la pregunta de investigación se centra en la **riqueza de especies** (no en el número de individuos), todas las pruebas de este informe se aplican sobre `n_especies` (número de especies distintas). Dado que la riqueza es un valor agregado y no una medición por registro, se calculó usando el **año del censo como unidad de réplica**: para comparar temporadas se obtuvo la riqueza de cada combinación temporada-año, y para comparar órdenes taxonómicos, la riqueza de cada orden en cada año en que fue muestreado. Se excluyeron del análisis por orden los que tuvieron menos de 10 registros totales (Podicipediformes, Cuculiformes), por ser insuficientes para una comparación robusta.
 
-Por esta razón se optó por pruebas no paramétricas: la prueba de Wilcoxon (Mann-Whitney) para comparar dos grupos (`temporada`) y la prueba de Kruskal-Wallis para comparar más de dos grupos (`order`), con comparaciones pareadas de Wilcoxon y corrección de Bonferroni cuando la prueba global resultó significativa. Adicionalmente se ajustaron modelos de regresión lineal (`lm`) de `individualCount` en función de `temporada` y `order`, comparados mediante el criterio de información de Akaike (AIC); estos modelos se presentan como un análisis exploratorio complementario, dejando explícito que sus supuestos de normalidad y homocedasticidad de los residuos no se cumplen plenamente.
+Antes de aplicar las pruebas se evaluaron los supuestos de normalidad (Shapiro-Wilk) y de homogeneidad de varianza (prueba F, Bartlett). La riqueza agrupada por temporada cumplió ambos supuestos, por lo que se usó una prueba t de Student; la riqueza agrupada por orden no los cumplió, por lo que se usó la prueba de Kruskal-Wallis con comparaciones post-hoc de Wilcoxon y corrección de Bonferroni. Adicionalmente se ajustaron modelos de regresión lineal (`lm`) de `n_especies` en función de `temporada` y `order`, comparados con el criterio de información de Akaike (AIC).
 
 ```{r}
 #| message: false
@@ -269,38 +269,7 @@ La temporada seca (febrero–marzo) concentra más registros (301) y mayor rique
 ### 3.5 Verificación de supuestos estadísticos
 
 ```{r}
-#| label: supuestos-normalidad
-#| message: false
-#| warning: false
-
-shapiro_seca       <- shapiro.test(atlantico$individualCount[atlantico$temporada == "Seca"])
-shapiro_lluviosa   <- shapiro.test(atlantico$individualCount[atlantico$temporada == "Lluviosa"])
-var_test_temporada <- var.test(individualCount ~ temporada, data = atlantico)
-
-shapiro_seca
-shapiro_lluviosa
-var_test_temporada
-```
-
-La variable `individualCount` no cumple el supuesto de normalidad en ninguna de las dos temporadas (Shapiro-Wilk, p < 0,001 en ambos casos) ni el de homogeneidad de varianza entre temporadas (prueba F, p < 0,001). Como se explicó en Métodos, ninguna de las transformaciones evaluadas corrigió este problema, por lo que las comparaciones siguientes usan pruebas no paramétricas sobre la variable en su escala original.
-
-### 3.6 Comparación entre temporadas (prueba de Wilcoxon)
-
-```{r}
-#| label: wilcoxon-temporada
-#| message: false
-#| warning: false
-
-wilcox_temporada <- wilcox.test(individualCount ~ temporada, data = atlantico)
-wilcox_temporada
-```
-
-La prueba de Wilcoxon no encontró diferencias significativas en el número de individuos por registro entre la temporada seca y la lluviosa (W = 23.557; p = 0,217). Esto contrasta con la diferencia observada en los promedios simples de la sección 3.4.
-
-### 3.7 Comparación entre órdenes taxonómicos (Kruskal-Wallis)
-
-```{r}
-#| label: preparar-ordenes-kw
+#| label: preparar-riqueza
 #| message: false
 #| warning: false
 
@@ -311,88 +280,237 @@ ordenes_validos <- atlantico |>
 
 atlantico_kw <- atlantico |>
   filter(order %in% ordenes_validos)
+
+riqueza_temporada_year <- atlantico_kw |>
+  group_by(temporada, year) |>
+  summarise(n_especies = n_distinct(species), .groups = "drop")
+
+riqueza_order_year <- atlantico_kw |>
+  group_by(order, year) |>
+  summarise(n_especies = n_distinct(species), .groups = "drop")
+
+riqueza_completo <- atlantico_kw |>
+  group_by(order, year, temporada) |>
+  summarise(n_especies = n_distinct(species), .groups = "drop")
 ```
 
 Se excluyen del análisis los órdenes Podicipediformes (n=5) y Cuculiformes (n=3) por tener muy pocos registros para una comparación robusta.
 
 ```{r}
-#| label: kruskal-orden
-
-kruskal_orden <- kruskal.test(individualCount ~ order, data = atlantico_kw)
-kruskal_orden
-```
-
-```{r}
-#| label: posthoc-orden
+#| label: supuestos-riqueza
 #| message: false
 #| warning: false
 
-pairwise.wilcox.test(
-  atlantico_kw$individualCount,
-  atlantico_kw$order,
-  p.adjust.method = "bonferroni"
+shapiro_seca_r     <- shapiro.test(riqueza_temporada_year$n_especies[riqueza_temporada_year$temporada == "Seca"])
+shapiro_lluviosa_r <- shapiro.test(riqueza_temporada_year$n_especies[riqueza_temporada_year$temporada == "Lluviosa"])
+var_test_riqueza   <- var.test(n_especies ~ temporada, data = riqueza_temporada_year)
+shapiro_orden_r    <- shapiro.test(riqueza_order_year$n_especies)
+bartlett_orden_r   <- bartlett.test(n_especies ~ order, data = riqueza_order_year)
+
+tabla_supuestos <- tibble(
+  Prueba = c(
+    "Shapiro-Wilk (riqueza por año, Seca)",
+    "Shapiro-Wilk (riqueza por año, Lluviosa)",
+    "F (varianza, temporada)",
+    "Shapiro-Wilk (riqueza por año, por orden)",
+    "Bartlett (varianza, por orden)"
+  ),
+  Estadistico = c(
+    shapiro_seca_r$statistic, shapiro_lluviosa_r$statistic,
+    var_test_riqueza$statistic, shapiro_orden_r$statistic,
+    bartlett_orden_r$statistic
+  ),
+  p_valor = c(
+    shapiro_seca_r$p.value, shapiro_lluviosa_r$p.value,
+    var_test_riqueza$p.value, shapiro_orden_r$p.value,
+    bartlett_orden_r$p.value
+  )
 )
+
+tabla_supuestos |>
+  gt() |>
+  tab_header(
+    title    = "Verificación de supuestos sobre la riqueza de especies por año",
+    subtitle = "Atlántico, CNAA 2002–2018"
+  ) |>
+  cols_label(Prueba = "Prueba", Estadistico = "Estadístico", p_valor = "Valor p") |>
+  fmt_number(columns = c(Estadistico, p_valor), decimals = 4)
+```
+
+La riqueza de especies por año cumple los supuestos de normalidad y de homogeneidad de varianza cuando se agrupa por temporada (p > 0,05 en ambos casos), por lo que esa comparación se realiza con una prueba t de Student. Al agrupar por orden taxonómico, en cambio, no se cumple ni la normalidad ni la homogeneidad de varianza (p < 0,001), por lo que esa comparación usa la prueba de Kruskal-Wallis.
+
+### 3.6 Comparación entre temporadas (prueba t)
+
+```{r}
+#| label: ttest-riqueza-temporada
+#| message: false
+#| warning: false
+
+ttest_temporada <- t.test(n_especies ~ temporada, data = riqueza_temporada_year)
+
+tibble(
+  Comparacion    = "Lluviosa vs. Seca",
+  Media_Lluviosa = ttest_temporada$estimate[["mean in group Lluviosa"]],
+  Media_Seca     = ttest_temporada$estimate[["mean in group Seca"]],
+  t              = ttest_temporada$statistic,
+  gl             = ttest_temporada$parameter,
+  p_valor        = ttest_temporada$p.value
+) |>
+  gt() |>
+  tab_header(
+    title    = "Prueba t: riqueza de especies por año según temporada",
+    subtitle = "Atlántico, CNAA 2002–2018"
+  ) |>
+  cols_label(
+    Comparacion = "Comparación", Media_Lluviosa = "Media Lluviosa",
+    Media_Seca = "Media Seca", t = "t", gl = "gl", p_valor = "Valor p"
+  ) |>
+  fmt_number(columns = c(Media_Lluviosa, Media_Seca, t, gl), decimals = 2) |>
+  fmt_number(columns = p_valor, decimals = 3)
+```
+
+La riqueza media de especies por año no difiere significativamente entre temporadas (t = -1,41; gl = 10; p = 0,188): en promedio se registran 32,8 especies por año en temporada seca y 21,5 en lluviosa, pero la variabilidad entre años es alta y la diferencia no alcanza significancia estadística con el número de años disponibles.
+
+### 3.7 Comparación entre órdenes taxonómicos (Kruskal-Wallis)
+
+```{r}
+#| label: kruskal-riqueza-orden
+
+kruskal_orden_r <- kruskal.test(n_especies ~ order, data = riqueza_order_year)
+
+tibble(
+  chi_cuadrado = kruskal_orden_r$statistic,
+  gl           = kruskal_orden_r$parameter,
+  p_valor      = kruskal_orden_r$p.value
+) |>
+  gt() |>
+  tab_header(
+    title    = "Prueba de Kruskal-Wallis: riqueza de especies por año según orden",
+    subtitle = "Atlántico, CNAA 2002–2018"
+  ) |>
+  cols_label(chi_cuadrado = "Chi-cuadrado", gl = "gl", p_valor = "Valor p") |>
+  fmt_number(columns = c(chi_cuadrado, gl), decimals = 2) |>
+  fmt_number(columns = p_valor, decimals = 5)
 ```
 
 ```{r}
-#| label: fig-boxplot-orden
-#| fig-cap: "Figura 5. Distribución de individuos por registro según orden taxonómico (órdenes con n ≥ 10). Atlántico, CNAA 2002–2018."
+#| label: posthoc-riqueza-orden
+#| message: false
+#| warning: false
 
-ggplot(atlantico_kw, aes(x = reorder(order, individualCount, FUN = median), y = individualCount)) +
+posthoc_orden_r <- pairwise.wilcox.test(
+  riqueza_order_year$n_especies,
+  riqueza_order_year$order,
+  p.adjust.method = "bonferroni"
+)
+
+posthoc_df <- as.data.frame(as.table(posthoc_orden_r$p.value)) |>
+  filter(!is.na(Freq)) |>
+  rename(Orden_1 = Var1, Orden_2 = Var2, p_valor = Freq) |>
+  arrange(p_valor)
+
+posthoc_df |>
+  gt() |>
+  tab_header(
+    title    = "Comparaciones pareadas post-hoc (Wilcoxon, corrección de Bonferroni)",
+    subtitle = "Riqueza de especies por año, según orden — Atlántico, CNAA 2002–2018"
+  ) |>
+  cols_label(Orden_1 = "Orden 1", Orden_2 = "Orden 2", p_valor = "Valor p") |>
+  fmt_number(columns = p_valor, decimals = 3)
+```
+
+```{r}
+#| label: fig-boxplot-riqueza-orden
+#| fig-cap: "Figura 5. Riqueza de especies por año según orden taxonómico, en escala logarítmica (órdenes con n ≥ 10 registros). Atlántico, CNAA 2002–2018."
+
+ggplot(riqueza_order_year, aes(x = reorder(order, n_especies, FUN = median), y = n_especies)) +
   geom_boxplot(fill = "steelblue", alpha = 0.7) +
   coord_flip() +
+  scale_y_log10() +
   labs(
-    title    = "Individuos por registro según orden taxonómico",
-    subtitle = "Atlántico, CNAA 2002–2018",
+    title    = "Riqueza de especies por año según orden taxonómico",
+    subtitle = "Escala logarítmica — Atlántico, CNAA 2002–2018",
     x        = "Orden taxonómico",
-    y        = "Individuos por registro"
+    y        = "Riqueza de especies por año (escala log)"
   ) +
   theme_minimal()
 ```
 
-La prueba de Kruskal-Wallis muestra diferencias significativas en el número de individuos por registro entre órdenes taxonómicos (χ² = 39,74; gl = 7; p < 0,001). Las comparaciones pareadas con corrección de Bonferroni indican que Accipitriformes tiene consistentemente menos individuos por registro que Pelecaniformes, Charadriiformes, Suliformes, Gruiformes, Anseriformes y Passeriformes (p < 0,05 en todos los casos), y que Coraciiformes también presenta menos individuos que Pelecaniformes, Charadriiformes y Gruiformes.
+La prueba de Kruskal-Wallis muestra diferencias significativas en la riqueza de especies por año entre órdenes taxonómicos (χ² = 27,61; gl = 7; p < 0,001). Sin embargo, tras la corrección de Bonferroni por comparaciones múltiples, solo la diferencia entre Suliformes y Charadriiformes se mantiene cerca del umbral de significancia (p = 0,049); el resto de comparaciones pareadas no alcanza significancia individual, probablemente por la reducción de poder estadístico al dividir la muestra en 28 comparaciones con pocos años de réplica por orden. Los modelos de regresión de la sección 3.8, que comparan cada orden directamente contra una categoría de referencia, ofrecen una visión complementaria más clara de qué órdenes destacan en riqueza.
 
 ### 3.8 Modelos de regresión y comparación con AIC
 
 ```{r}
-#| label: modelos-regresion
+#| label: modelos-regresion-riqueza
 
-modelo_temporada <- lm(individualCount ~ temporada, data = atlantico_kw)
-modelo_orden     <- lm(individualCount ~ order, data = atlantico_kw)
-modelo_completo  <- lm(individualCount ~ temporada + order, data = atlantico_kw)
-
-summary(modelo_completo)
+modelo_temporada_r <- lm(n_especies ~ temporada, data = riqueza_completo)
+modelo_orden_r     <- lm(n_especies ~ order, data = riqueza_completo)
+modelo_completo_r  <- lm(n_especies ~ temporada + order, data = riqueza_completo)
 ```
 
 ```{r}
-#| label: comparacion-aic
+#| label: tabla-modelo-completo
+#| message: false
+#| warning: false
 
-AIC(modelo_temporada, modelo_orden, modelo_completo)
+coef_completo <- as.data.frame(coef(summary(modelo_completo_r)))
+coef_completo$Termino <- rownames(coef_completo)
+
+coef_completo |>
+  select(Termino, Estimate, `Std. Error`, `t value`, `Pr(>|t|)`) |>
+  as_tibble() |>
+  gt() |>
+  tab_header(
+    title    = "Modelo de regresión: riqueza de especies ~ temporada + orden",
+    subtitle = "Atlántico, CNAA 2002–2018"
+  ) |>
+  cols_label(
+    Termino = "Término", Estimate = "Coeficiente",
+    `Std. Error` = "Error estándar", `t value` = "t", `Pr(>|t|)` = "Valor p"
+  ) |>
+  fmt_number(columns = c(Estimate, `Std. Error`, `t value`), decimals = 2) |>
+  fmt_number(columns = `Pr(>|t|)`, decimals = 4)
 ```
 
 ```{r}
-#| label: fig-diagnostico-modelo
-#| fig-cap: "Figura 6. Diagnóstico de residuos del modelo de regresión completo (ajustados vs. residuos y Q-Q normal)."
+#| label: tabla-aic-riqueza
+
+tibble(
+  Modelo = c("n_especies ~ temporada", "n_especies ~ order", "n_especies ~ temporada + order"),
+  AIC    = c(AIC(modelo_temporada_r), AIC(modelo_orden_r), AIC(modelo_completo_r))
+) |>
+  arrange(AIC) |>
+  gt() |>
+  tab_header(
+    title    = "Comparación de modelos con AIC",
+    subtitle = "Atlántico, CNAA 2002–2018"
+  ) |>
+  fmt_number(columns = AIC, decimals = 1)
+```
+
+```{r}
+#| label: fig-diagnostico-modelo-riqueza
+#| fig-cap: "Figura 6. Diagnóstico de residuos del modelo de riqueza ~ temporada + orden (ajustados vs. residuos y Q-Q normal)."
 
 par(mfrow = c(1, 2))
-plot(modelo_completo, which = c(1, 2))
+plot(modelo_completo_r, which = c(1, 2))
 ```
 
-El modelo con `order` y `temporada` (modelo completo) tiene el AIC más bajo (5.354,3), muy cercano al del modelo con solo `order` (5.354,8) y claramente mejor que el modelo con solo `temporada` (5.358,2), lo que indica que `order` aporta la mayor parte de la capacidad explicativa y que `temporada` no mejora sustancialmente el ajuste (diferencia de AIC menor a 2 unidades). En el modelo completo, únicamente Pelecaniformes (β = 33,7; p = 0,042) y Suliformes (β = 61,0; p = 0,006) muestran un número de individuos por registro significativamente mayor que la categoría de referencia (Accipitriformes); el coeficiente de `temporada` no es significativo (p = 0,118), consistente con el resultado de la prueba de Wilcoxon. El diagnóstico de residuos confirma la falta de normalidad y de homocedasticidad (Shapiro-Wilk sobre residuos, p < 0,001; Bartlett, p < 0,001), por lo que estos resultados de regresión se toman como un análisis exploratorio complementario, y las conclusiones principales se apoyan en las pruebas no paramétricas de las secciones 3.6 y 3.7.
+El modelo con `order` y `temporada` tiene el menor AIC (406,2), una mejora clara sobre el modelo con solo `order` (409,3) y sobre el modelo con solo `temporada` (460,7). A diferencia de la prueba t de la sección 3.6, en este modelo el coeficiente de `temporada` sí resulta significativo (β = 1,58; p = 0,035) una vez que se controla por el orden taxonómico, lo que sugiere que la composición de órdenes muestreados difiere entre temporadas y que, al tenerla en cuenta, emerge una señal de mayor riqueza en la temporada seca. Los órdenes Charadriiformes (β = 7,92; p < 0,001) y Pelecaniformes (β = 6,92; p < 0,001) muestran una riqueza significativamente mayor que la categoría de referencia (Accipitriformes), consistente con el resultado global de Kruskal-Wallis. El diagnóstico de residuos indica que persisten problemas de normalidad y homocedasticidad (Shapiro-Wilk sobre residuos, p < 0,001; Bartlett, p < 0,001), por lo que este resultado se interpreta con cautela como una señal exploratoria adicional, no como una conclusión definitiva.
 
 ## 4. Discusión
 
-Con los datos explorados se puede ver que el Atlántico alberga una diversidad considerable de aves acuáticas —82 especies en 10 órdenes—, con Charadriiformes como el orden más rico en especies. La prueba de Kruskal-Wallis confirma que esta heterogeneidad taxonómica también se refleja en el número de individuos por registro (χ² = 39,74; p < 0,001): órdenes coloniales como Pelecaniformes y Suliformes (garzas, pelícanos, cormoranes) presentan registros con significativamente más individuos que órdenes como Accipitriformes o Coraciiformes, que suelen observarse en solitario o en parejas. Esto es consistente con la biología de cada grupo y refuerza que la diferencia encontrada en la sección 3.7 no es un artefacto estadístico sino un patrón ecológico esperable.
+Con los datos explorados se puede ver que el Atlántico alberga una diversidad considerable de aves acuáticas —82 especies en 10 órdenes—, con Charadriiformes como el orden más rico en especies. La prueba de Kruskal-Wallis confirma que la riqueza de especies por año varía significativamente entre órdenes taxonómicos (χ² = 27,61; p < 0,001), y el modelo de regresión muestra que Charadriiformes y Pelecaniformes concentran significativamente más especies por año que órdenes como Accipitriformes. Las comparaciones pareadas post-hoc, sin embargo, sobreviven a la corrección de Bonferroni solo para el contraste Suliformes-Charadriiformes, lo que refleja la pérdida de poder estadístico al dividir apenas 5 a 9 años de réplica por orden en 28 comparaciones; el modelo de regresión, al contrastar cada orden directamente contra una categoría de referencia, resulta más informativo para identificar cuáles órdenes destacan.
 
-A diferencia de lo que sugería la comparación simple de promedios, la prueba de Wilcoxon no encontró una diferencia significativa en el número de individuos por registro entre la temporada seca y la lluviosa (p = 0,217). Esto indica que la brecha observada en los promedios (28,8 vs. 16,5 individuos) probablemente refleja la alta variabilidad y los valores extremos de la variable —y posiblemente el desbalance en el esfuerzo de muestreo entre temporadas (dos meses en la seca frente a uno en la lluviosa)— más que una diferencia biológica real entre estaciones. Este resultado responde directamente a la pregunta que se dejó abierta en el avance exploratorio: con la evidencia estadística disponible, no se puede afirmar que exista una señal biológica independiente del efecto de muestreo.
+La comparación de la riqueza de especies entre temporada seca y lluviosa no mostró una diferencia significativa con la prueba t (p = 0,188), aunque el promedio observado es mayor en la temporada seca (32,8 vs. 21,5 especies por año). Sin embargo, al controlar por el orden taxonómico en el modelo de regresión múltiple, el efecto de temporada sí resultó significativo (β = 1,58; p = 0,035), lo que sugiere que la composición de órdenes muestreados no es idéntica entre temporadas y que esto enmascara parcialmente la diferencia en la comparación simple. Este resultado debe interpretarse con cautela, ya que los residuos del modelo no cumplen los supuestos de normalidad ni de homocedasticidad (p < 0,001 en ambos casos); se toma como una señal exploratoria que amerita mayor investigación, no como evidencia concluyente.
 
-Los modelos de regresión lineal confirman este patrón: `order` mejora el ajuste del modelo (AIC = 5.354,8) de forma casi idéntica al modelo completo con `order` y `temporada` (AIC = 5.354,3), mientras que `temporada` sola es la peor especificación (AIC = 5.358,2) y su coeficiente no es significativo (p = 0,118) en ningún modelo. Sin embargo, los residuos de estos modelos no cumplen los supuestos de normalidad ni de homocedasticidad (p < 0,001 en ambos casos), un resultado esperado dado que `individualCount` es un conteo con una fuerte asimetría que ni la transformación logarítmica ni Box-Cox lograron corregir del todo. Por esto, los resultados de la regresión se toman como un análisis exploratorio complementario, y la conclusión principal sobre las diferencias entre órdenes se apoya en la prueba no paramétrica de Kruskal-Wallis, más robusta ante el incumplimiento de estos supuestos.
+Un factor importante para interpretar estos resultados es que **el número de registros por año fue muy variable** (entre 7 registros en 2015 y 119 en 2018, según se observa en la Figura 2), lo cual afecta directamente la riqueza observada: en años con más registros es más probable detectar más especies, independientemente de si la comunidad real de aves cambió. Esta variabilidad en el esfuerzo de muestreo —dependiente de cuántos observadores voluntarios participaron cada año— es una limitación central del dataset y debe considerarse antes de interpretar cualquier diferencia de riqueza entre años, órdenes o temporadas como un cambio biológico real, ya que parte de esa diferencia puede deberse simplemente a que unos años y unas temporadas fueron muestreados con más intensidad que otros.
 
-Una limitación adicional es que varios registros del dataset nacional carecen de coordenadas geográficas completas, lo que impide análisis espaciales más detallados, y que el número de registros varía mucho entre años, lo que dificulta distinguir cambios reales en las poblaciones de fluctuaciones debidas al esfuerzo de muestreo voluntario. Para futuros análisis sería recomendable usar un modelo lineal generalizado (GLM) con distribución de Poisson o binomial negativa, diseñado específicamente para variables de conteo, en lugar de la regresión lineal clásica usada aquí.
+Una limitación adicional es que varios registros del dataset nacional carecen de coordenadas geográficas completas, lo que impide análisis espaciales más detallados. Para futuros análisis sería recomendable aplicar curvas de acumulación de especies o rarefacción —técnicas diseñadas específicamente para comparar la riqueza entre grupos con distinto esfuerzo de muestreo—, así como un modelo lineal generalizado (GLM) de Poisson o binomial negativa para modelar la riqueza como variable de conteo.
 
 ## 5. Conclusión
 
-El análisis muestra que el Atlántico tiene una diversidad importante de aves acuáticas según el CNAA, con Charadriiformes como el orden más diverso (34 especies) y las ciénagas del departamento como los sitios de mayor riqueza. Las pruebas estadísticas confirman que el número de individuos por registro varía significativamente entre órdenes taxonómicos (Kruskal-Wallis, p < 0,001) —con Pelecaniformes y Suliformes mostrando los registros más numerosos—, pero no encuentran evidencia de una diferencia real entre la temporada seca y la lluviosa (Wilcoxon, p = 0,217), a diferencia de lo que sugería la comparación inicial de promedios. Estos resultados destacan la importancia de contrastar los patrones descriptivos con pruebas formales antes de sacar conclusiones biológicas, y sugieren que futuros análisis deberían aplicar modelos de conteo (GLM Poisson o binomial negativa) para tratar con mayor rigor la naturaleza de estos datos.
+El análisis muestra que el Atlántico tiene una diversidad importante de aves acuáticas según el CNAA, con Charadriiformes y Pelecaniformes como los órdenes de mayor riqueza (Kruskal-Wallis, p < 0,001; regresión, p < 0,001 para ambos) y las ciénagas del departamento como los sitios con más especies registradas. La riqueza no difirió significativamente entre temporada seca y lluviosa en una comparación simple (prueba t, p = 0,188), pero sí lo hizo al controlar por el orden taxonómico en un modelo de regresión múltiple (p = 0,035), lo que sugiere una posible señal estacional enmascarada por diferencias en la composición de órdenes muestreados. Estos resultados deben interpretarse considerando que el esfuerzo de muestreo varió fuertemente entre años (de 7 a 119 registros), una limitación importante del diseño de censo voluntario que motiva el uso de técnicas como la rarefacción en análisis futuros.
 
 ## 6. Referencias
 
