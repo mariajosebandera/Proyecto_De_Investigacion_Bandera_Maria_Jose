@@ -175,6 +175,71 @@ ggplot(registros_anio, aes(x = year, y = n_registros)) +
 
 Los registros no son iguales en todos los años, hay años con muchos más datos que otros. Esto probablemente se debe a que el censo depende de voluntarios y no siempre hay el mismo número de personas participando.
 
+```{r}
+#| label: tendencia-riqueza-anio
+#| message: false
+#| warning: false
+
+riqueza_anio <- atlantico |>
+  group_by(year) |>
+  summarise(
+    n_especies  = n_distinct(species),
+    n_registros = n(),
+    .groups = "drop"
+  ) |>
+  arrange(year)
+
+modelo_tendencia <- lm(n_especies ~ year, data = riqueza_anio)
+cor_esfuerzo      <- cor.test(riqueza_anio$n_registros, riqueza_anio$n_especies)
+```
+
+```{r}
+#| label: fig-tendencia-riqueza
+#| message: false
+#| warning: false
+#| fig-cap: "Figura 3. Riqueza de especies por año, con línea de tendencia lineal. Atlántico, CNAA 2002–2018."
+
+ggplot(riqueza_anio, aes(x = year, y = n_especies)) +
+  geom_point(size = 2.5, color = "steelblue") +
+  geom_smooth(method = "lm", se = TRUE, color = "darkred", linewidth = 0.7) +
+  labs(
+    title    = "Tendencia de la riqueza de especies a través de los años",
+    subtitle = "Atlántico, CNAA 2002–2018",
+    x        = "Año",
+    y        = "Riqueza de especies (por año)"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+#| label: tabla-tendencia-riqueza
+#| message: false
+#| warning: false
+
+tibble(
+  Comparacion   = c("Tendencia riqueza ~ año", "Riqueza ~ esfuerzo de muestreo (n° registros)"),
+  Estadistico   = c(summary(modelo_tendencia)$coefficients["year", "t value"], unname(cor_esfuerzo$statistic)),
+  gl            = c(summary(modelo_tendencia)$df[2], unname(cor_esfuerzo$parameter)),
+  r_o_pendiente = c(coef(modelo_tendencia)[["year"]], unname(cor_esfuerzo$estimate)),
+  p_valor       = c(summary(modelo_tendencia)$coefficients["year", "Pr(>|t|)"], cor_esfuerzo$p.value)
+) |>
+  gt() |>
+  tab_header(
+    title    = "Riqueza de especies: tendencia temporal vs. esfuerzo de muestreo",
+    subtitle = "Atlántico, CNAA 2002–2018"
+  ) |>
+  cols_label(
+    Comparacion = "Comparación", Estadistico = "t", gl = "gl",
+    r_o_pendiente = "Pendiente / r", p_valor = "Valor p"
+  ) |>
+  fmt_number(columns = c(Estadistico, r_o_pendiente), decimals = 3) |>
+  fmt_number(columns = p_valor, decimals = 5)
+```
+
+La pregunta de investigación plantea explícitamente si la riqueza varía "entre los años del censo", por lo que se ajustó un modelo de regresión de la riqueza de especies en función del año (`n_especies ~ year`). El resultado no muestra una tendencia temporal significativa (pendiente = 0,91 especies/año; p = 0,494; R² = 0,069): no hay evidencia de que la riqueza haya aumentado o disminuido de forma sostenida entre 2002 y 2018.
+
+En cambio, la riqueza de especies está fuertemente correlacionada con el número de registros por año (r = 0,979; p < 0,001): años con más registros muestran, casi sin excepción, más especies. Esto confirma cuantitativamente que la variación de riqueza observada entre años responde principalmente al esfuerzo de muestreo —cuántos registros hubo ese año— y no necesariamente a un cambio real en la comunidad de aves. Esta limitación se retoma en la Discusión.
+
 ### 3.3 Localidades con mayor riqueza de especies
 
 ```{r}
@@ -190,7 +255,7 @@ top_localidades <- atlantico |>
 ```
 
 ```{r}
-#| fig-cap: "Figura 3. Las 10 localidades con mayor riqueza de especies de aves acuáticas. Atlántico, CNAA 2002–2018."
+#| fig-cap: "Figura 4. Las 10 localidades con mayor riqueza de especies de aves acuáticas. Atlántico, CNAA 2002–2018."
 
 ggplot(top_localidades, aes(x = reorder(locality, n_especies), y = n_especies)) +
   geom_col(fill = "darkgreen") +
@@ -250,7 +315,7 @@ resumen_temporada |>
 ```
 
 ```{r}
-#| fig-cap: "Figura 4. Riqueza de especies de aves acuáticas por temporada climática. Atlántico, CNAA 2002–2018."
+#| fig-cap: "Figura 5. Riqueza de especies de aves acuáticas por temporada climática. Atlántico, CNAA 2002–2018."
 
 ggplot(resumen_temporada, aes(x = temporada, y = n_especies, fill = temporada)) +
   geom_col(width = 0.5, show.legend = FALSE) +
@@ -421,7 +486,7 @@ posthoc_df |>
 
 ```{r}
 #| label: fig-boxplot-riqueza-orden
-#| fig-cap: "Figura 5. Riqueza de especies por año según orden taxonómico, en escala logarítmica (órdenes con n ≥ 10 registros). Atlántico, CNAA 2002–2018."
+#| fig-cap: "Figura 6. Riqueza de especies por año según orden taxonómico, en escala logarítmica (órdenes con n ≥ 10 registros). Atlántico, CNAA 2002–2018."
 
 ggplot(riqueza_order_year, aes(x = reorder(order, n_especies, FUN = median), y = n_especies)) +
   geom_boxplot(fill = "steelblue", alpha = 0.7) +
@@ -490,7 +555,7 @@ tibble(
 
 ```{r}
 #| label: fig-diagnostico-modelo-riqueza
-#| fig-cap: "Figura 6. Diagnóstico de residuos del modelo de riqueza ~ temporada + orden (ajustados vs. residuos y Q-Q normal)."
+#| fig-cap: "Figura 7. Diagnóstico de residuos del modelo de riqueza ~ temporada + orden (ajustados vs. residuos y Q-Q normal)."
 
 par(mfrow = c(1, 2))
 plot(modelo_completo_r, which = c(1, 2))
@@ -502,15 +567,15 @@ El modelo con `order` y `temporada` tiene el menor AIC (406,2), una mejora clara
 
 Con los datos explorados se puede ver que el Atlántico alberga una diversidad considerable de aves acuáticas —82 especies en 10 órdenes—, con Charadriiformes como el orden más rico en especies. La prueba de Kruskal-Wallis confirma que la riqueza de especies por año varía significativamente entre órdenes taxonómicos (χ² = 27,61; p < 0,001), y el modelo de regresión muestra que Charadriiformes y Pelecaniformes concentran significativamente más especies por año que órdenes como Accipitriformes. Las comparaciones pareadas post-hoc, sin embargo, sobreviven a la corrección de Bonferroni solo para el contraste Suliformes-Charadriiformes, lo que refleja la pérdida de poder estadístico al dividir apenas 5 a 9 años de réplica por orden en 28 comparaciones; el modelo de regresión, al contrastar cada orden directamente contra una categoría de referencia, resulta más informativo para identificar cuáles órdenes destacan.
 
-La comparación de la riqueza de especies entre temporada seca y lluviosa no mostró una diferencia significativa con la prueba t (p = 0,188), aunque el promedio observado es mayor en la temporada seca (32,8 vs. 21,5 especies por año). Sin embargo, al controlar por el orden taxonómico en el modelo de regresión múltiple, el efecto de temporada sí resultó significativo (β = 1,58; p = 0,035), lo que sugiere que la composición de órdenes muestreados no es idéntica entre temporadas y que esto enmascara parcialmente la diferencia en la comparación simple. Este resultado debe interpretarse con cautela, ya que los residuos del modelo no cumplen los supuestos de normalidad ni de homocedasticidad (p < 0,001 en ambos casos); se toma como una señal exploratoria que amerita mayor investigación, no como evidencia concluyente.
+La comparación de la riqueza de especies entre temporada seca y lluviosa no mostró una diferencia significativa con la prueba t (p = 0,188), aunque el promedio observado es mayor en la temporada seca (32,8 vs. 21,5 especies por año). Sin embargo, al controlar por el orden taxonómico en el modelo de regresión múltiple, el efecto de temporada sí resultó significativo (β = 1,58; p = 0,035), lo que sugiere que la composición de órdenes muestreados no es idéntica entre temporadas y que esto enmascara parcialmente la diferencia en la comparación simple. Este resultado debe interpretarse con cautela, ya que los residuos del modelo no cumplen los supuestos de normalidad ni de homocedasticidad (p < 0,001 en ambos casos); se toma como una señal exploratoria que amerita mayor investigación, no como evidencia concluyente. Cabe aclarar además que, en este dataset, `temporada` no representa la estación climática completa, sino únicamente los meses puntuales en que se realizó el censo en el Atlántico (febrero-marzo para la temporada seca, julio para la lluviosa); por lo tanto, las diferencias encontradas deben interpretarse como diferencias entre esos meses específicos de muestreo, y no necesariamente como diferencias entre las estaciones climáticas seca y lluviosa en su totalidad.
 
-Un factor importante para interpretar estos resultados es que **el número de registros por año fue muy variable** (entre 7 registros en 2015 y 119 en 2018, según se observa en la Figura 2), lo cual afecta directamente la riqueza observada: en años con más registros es más probable detectar más especies, independientemente de si la comunidad real de aves cambió. Esta variabilidad en el esfuerzo de muestreo —dependiente de cuántos observadores voluntarios participaron cada año— es una limitación central del dataset y debe considerarse antes de interpretar cualquier diferencia de riqueza entre años, órdenes o temporadas como un cambio biológico real, ya que parte de esa diferencia puede deberse simplemente a que unos años y unas temporadas fueron muestreados con más intensidad que otros.
+Respecto a la variación entre años, el modelo de tendencia ajustado en la sección 3.2 (`n_especies ~ year`) no encontró una tendencia temporal significativa (p = 0,494): no hay evidencia de que la riqueza haya aumentado o disminuido de forma sostenida entre 2002 y 2018. Un factor importante para interpretar esto es que **el número de registros por año fue muy variable** (entre 7 registros en 2015 y 119 en 2018, según se observa en la Figura 2), lo cual afecta directamente la riqueza observada: en años con más registros es más probable detectar más especies, independientemente de si la comunidad real de aves cambió. De hecho, la riqueza por año está fuertemente correlacionada con el número de registros de ese año (r = 0,979; p < 0,001), lo que confirma cuantitativamente que buena parte de la variación de riqueza entre años responde al esfuerzo de muestreo y no a un cambio biológico real. Esta variabilidad en el esfuerzo —dependiente de cuántos observadores voluntarios participaron cada año— es una limitación central del dataset y debe considerarse antes de interpretar cualquier diferencia de riqueza entre años, órdenes o temporadas como un cambio biológico real.
 
 Una limitación adicional es que varios registros del dataset nacional carecen de coordenadas geográficas completas, lo que impide análisis espaciales más detallados. Para futuros análisis sería recomendable aplicar curvas de acumulación de especies o rarefacción —técnicas diseñadas específicamente para comparar la riqueza entre grupos con distinto esfuerzo de muestreo—, así como un modelo lineal generalizado (GLM) de Poisson o binomial negativa para modelar la riqueza como variable de conteo.
 
 ## 5. Conclusión
 
-El análisis muestra que el Atlántico tiene una diversidad importante de aves acuáticas según el CNAA, con Charadriiformes y Pelecaniformes como los órdenes de mayor riqueza (Kruskal-Wallis, p < 0,001; regresión, p < 0,001 para ambos) y las ciénagas del departamento como los sitios con más especies registradas. La riqueza no difirió significativamente entre temporada seca y lluviosa en una comparación simple (prueba t, p = 0,188), pero sí lo hizo al controlar por el orden taxonómico en un modelo de regresión múltiple (p = 0,035), lo que sugiere una posible señal estacional enmascarada por diferencias en la composición de órdenes muestreados. Estos resultados deben interpretarse considerando que el esfuerzo de muestreo varió fuertemente entre años (de 7 a 119 registros), una limitación importante del diseño de censo voluntario que motiva el uso de técnicas como la rarefacción en análisis futuros.
+El análisis muestra que el Atlántico tiene una diversidad importante de aves acuáticas según el CNAA, con Charadriiformes y Pelecaniformes como los órdenes de mayor riqueza (Kruskal-Wallis, p < 0,001; regresión, p < 0,001 para ambos) y las ciénagas del departamento como los sitios con más especies registradas. No se encontró una tendencia temporal significativa en la riqueza entre 2002 y 2018 (p = 0,494); en cambio, la riqueza por año está fuertemente ligada al número de registros de ese año (r = 0,979; p < 0,001), lo que indica que gran parte de la variación observada entre años refleja esfuerzo de muestreo y no un cambio biológico real. La riqueza tampoco difirió significativamente entre temporada seca y lluviosa en una comparación simple (prueba t, p = 0,188), pero sí lo hizo al controlar por el orden taxonómico en un modelo de regresión múltiple (p = 0,035), lo que sugiere una posible señal estacional enmascarada por diferencias en la composición de órdenes muestreados —recordando que aquí "temporada" refiere solo a los meses puntuales de censo, no a la estación climática completa. Estos resultados deben interpretarse considerando que el esfuerzo de muestreo varió fuertemente entre años (de 7 a 119 registros), una limitación importante del diseño de censo voluntario que motiva el uso de técnicas como la rarefacción en análisis futuros.
 
 ## 6. Referencias
 

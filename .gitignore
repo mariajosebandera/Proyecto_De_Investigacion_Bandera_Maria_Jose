@@ -9,3 +9,6 @@
 # Material de preparación personal (guía de estudio, discurso de sustentación)
 explicacion_proyecto.docx
 discurso_sustentacion.docx
+
+# Paquete de entrega para SICVI (se regenera, no es parte del código fuente)
+*.zip
